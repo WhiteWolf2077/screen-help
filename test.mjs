@@ -1,8 +1,8 @@
-// Two people in two browsers go through a whole call: number, consent, voice, screen, stop.   node test.mjs
+// Two people in two browsers go through a whole call: number, consent, voice, screen, stop.   node test.mjs [address of a copy that's online]
 import { fileURLToPath } from 'node:url'; import http from 'node:http'; import { readFileSync, mkdirSync } from 'node:fs'; import assert from 'node:assert'
 const { chromium } = await import(process.env.PLAYWRIGHT || 'playwright-core')  // npm i playwright-core; uses the Edge that comes with Windows
 const here = new URL('.', import.meta.url), srv = http.createServer((q, r) => { const f = q.url === '/' ? 'index.html' : q.url.slice(1); try { r.setHeader('content-type', f.endsWith('js') ? 'text/javascript' : 'text/html'); r.end(readFileSync(new URL(f, here))) } catch { r.statusCode = 404; r.end() } }).listen(0)
-const url = `http://localhost:${srv.address().port}/`; mkdirSync(new URL('shots', here), { recursive: true })
+const url = process.argv[2] || `http://localhost:${srv.address().port}/`; mkdirSync(new URL('shots', here), { recursive: true })
 const b = await chromium.launch({ channel: 'msedge', args: ['--disable-gpu', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--auto-select-desktop-capture-source=Entire screen'] })
 const open = async (w, h) => { const c = await b.newContext({ viewport: { width: w, height: h }, permissions: ['microphone', 'camera'] }), p = await c.newPage(); p.on('pageerror', e => console.log('PAGE ERROR', e.message)); await p.goto(url); return p }
 const shot = (p, n) => p.screenshot({ path: fileURLToPath(new URL(`shots/${n}.png`, here)) }), see = (p, t) => p.getByText(t, { exact: false }).first().waitFor({ timeout: 20000 })
