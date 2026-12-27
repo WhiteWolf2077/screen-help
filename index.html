@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Get help with your computer</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;700&display=swap">
+<style>
+  /* Atkinson Hyperlegible was drawn for people with poor eyesight. One thing to do per screen, nothing below 22px. */
+  :root { --ink: #10233f; --paper: #fff; --go: #0a5c36; --stop: #a31621; --soft: #dfe9f5; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; font: 24px/1.45 'Atkinson Hyperlegible Next', Verdana, sans-serif; color: var(--ink); background: var(--paper); }
+  main { max-width: 760px; margin: 0 auto; padding: 48px 24px 120px; }
+  main.wide { max-width: none; padding: 16px 16px 24px; }
+  h1 { font-size: clamp(34px, 6vw, 54px); line-height: 1.1; margin: 0 0 20px; text-wrap: balance; }
+  p { margin: 0 0 24px; max-width: 34em; }
+  button { font: inherit; font-weight: 700; min-height: 84px; width: 100%; padding: 16px 28px; margin: 0 0 18px; border: 4px solid var(--ink); border-radius: 14px; background: var(--paper); color: var(--ink); cursor: pointer; text-align: left; }
+  button.go { background: var(--go); border-color: var(--go); color: #fff; }
+  button.stop { background: var(--stop); border-color: var(--stop); color: #fff; }
+  button:hover { filter: brightness(1.12); } button:not(.go):not(.stop):hover { background: var(--soft); }
+  :focus-visible { outline: 6px solid #f2b705; outline-offset: 3px; } h1:focus { outline: none; } /* a heading gets the focus only so that a screen reader starts there */
+  input { font: inherit; font-size: 32px; width: 100%; min-height: 76px; padding: 8px 20px; margin: 6px 0 24px; border: 4px solid var(--ink); border-radius: 14px; color: var(--ink); }
+  #number { font-size: clamp(64px, 17vw, 150px); font-weight: 700; letter-spacing: .03em; line-height: 1; margin: 8px 0 32px; font-variant-numeric: tabular-nums; }
+  #bar { position: fixed; inset: auto 0 0 0; display: flex; gap: 20px; align-items: center; justify-content: space-between; padding: 14px 24px; background: var(--ink); color: #fff; }
+  #bar button { width: auto; min-height: 64px; margin: 0; white-space: nowrap; }
+  video { width: 100%; max-height: calc(100vh - 150px); background: var(--soft); border-radius: 10px; object-fit: contain; }
+  [hidden] { display: none !important; }
+</style>
+
+<main id="main" aria-live="polite"></main>
+<div id="bar" hidden><span id="barText"></span><button class="stop" id="hang">Stop</button></div>
+<audio id="voice" autoplay></audio>
+
+<script src="peerjs.min.js"></script>
+<script>
+const $ = id => document.getElementById(id), main = $('main'), ID = 'screen-help-demo-';
+let peer, line, calls = [], tracks = [];
+
+// Everything another person typed goes in as text, never as HTML.
+function show(title, text, ...rest) {
+  main.className = ''; main.replaceChildren();
+  const h = document.createElement('h1'); h.textContent = title; h.tabIndex = -1; main.append(h);
+  if (text) { const p = document.createElement('p'); p.textContent = text; main.append(p); }
+  main.append(...rest.filter(Boolean)); h.focus({ preventScroll: true });
+}
+const button = (label, cls, act) => { const b = document.createElement('button'); b.textContent = label; b.className = cls; b.onclick = act; return b; };
+const field = (label, attrs) => { const l = document.createElement('label'), i = document.createElement('input'); l.textContent = label; Object.assign(i, attrs); l.append(i); return l; };
+const keep = s => { tracks.push(...s.getTracks()); return s; };
+const mic = () => navigator.mediaDevices.getUserMedia({ audio: true }).then(keep).catch(() => null);
+
+function end(title = 'The call has ended', text = 'Nobody can see your screen or hear you any more.') {
+  if (line?.open) line.send({ bye: true });
+  tracks.forEach(t => t.stop()); calls.forEach(c => c.close()); tracks = []; calls = [];
+  const p = peer; peer = line = null; setTimeout(() => p?.destroy(), 300);
+  $('bar').hidden = true; $('voice').srcObject = null;
+  show(title, text, button('Start again', '', start));
+}
+$('hang').onclick = () => end();
+function talking(text) { $('barText').textContent = text; $('bar').hidden = false; }
+function trouble(e) {
+  if (e.type === 'peer-unavailable') return helper('That number isn\'t waiting for a helper. Please ask for it once more.');
+  if (e.type === 'unavailable-id') return needHelp();
+  end('That didn\'t work', 'The connection could not be made. Please try once more.');
+}
+
+function start() {
+  show('Get help with your computer', 'A real person looks at your screen while you talk. They can look, but they can\'t touch anything.',
+    button('I need help', 'go', needHelp), button('I want to help somebody', '', () => helper()));
+}
+
+// ---------- the person who needs help
+function needHelp() {
+  const code = String(crypto.getRandomValues(new Uint32Array(1))[0] % 900000 + 100000);
+  peer?.destroy(); peer = new Peer(ID + code); peer.on('error', trouble);
+  peer.on('open', () => {
+    const n = document.createElement('div'); n.id = 'number'; n.textContent = code.slice(0, 3) + ' ' + code.slice(3); n.setAttribute('aria-label', [...code].join(' '));
+    show('Tell your helper this number', 'Only give it to the person who helps you. It works once.', n, button('Never mind', '', () => end('All right', 'Nothing was shared.')));
+  });
+  peer.on('connection', c => {
+    if (line) return c.close();  // the number works once: a second caller is turned away
+    line = c; c.on('close', () => peer && end()); c.on('data', d => d?.bye && end());
+    const name = String(c.metadata?.name || 'Somebody').slice(0, 30);
+    show(name + ' wants to help you', 'Did you give your number to ' + name + '? If not, press No.',
+      button('Yes, let ' + name + ' in', 'go', () => letIn(name)), button('No', 'stop', () => end('Good decision', 'Nobody got in. Nothing was shared.')));
+  });
+}
+async function letIn(name) {
+  const m = await mic(); if (!line) return;
+  line.send({ yes: true });
+  if (m) call(m, 'voice');
+  talking(name + ' can hear you.'); whatToShow(name);
+}
+function whatToShow(name) {
+  const screen = !!navigator.mediaDevices.getDisplayMedia;
+  show('Show ' + name + ' the problem', screen ? 'A window opens. Pick your whole screen, then press Share.' : 'Point the back of your phone at the thing you need help with.',
+    screen && button('Show my screen', 'go', () => share('getDisplayMedia', { video: true }, name + ' sees your screen. They can\'t touch anything.')),
+    button(screen ? 'Show something with the camera' : 'Turn on the camera', screen ? '' : 'go', () => share('getUserMedia', { video: { facingMode: 'environment' } }, name + ' sees your camera.')));
+  async function share(way, what, text) {
+    let s; try { s = keep(await navigator.mediaDevices[way](what)); } catch { return whatToShow(name); }
+    if (!line) return s.getTracks().forEach(t => t.stop());
+    const c = call(s, 'picture'); talking(text);
+    const over = () => { s.getTracks().forEach(t => t.stop()); c.close(); if (!line) return; line.send({ dark: true }); talking(name + ' can hear you.'); whatToShow(name); };
+    s.getVideoTracks()[0].onended = over;
+    show('Now tell ' + name + ' what\'s wrong', 'You can open other windows, ' + name + ' sees them too. Don\'t type a password or open your bank while you share.', button('Stop showing', '', over));
+  }
+}
+function call(stream, kind) { const c = peer.call(line.peer, stream, { metadata: { kind } }); calls.push(c); c.on('stream', s => { if (kind === 'voice') $('voice').srcObject = s; }); return c; }
+
+// ---------- the helper
+function helper(note) {
+  peer?.destroy(); peer = null; line = null; $('bar').hidden = true;
+  const name = field('Your first name', { id: 'name', autocomplete: 'given-name', maxLength: 30, value: sessionStorage.name || '' });
+  const num = field('The number you were told', { id: 'code', inputMode: 'numeric', autocomplete: 'off', placeholder: '000 000' });
+  const go = () => {
+    const code = $('code').value.replace(/\D/g, ''), who = $('name').value.trim();
+    if (!who) return $('name').focus(); if (code.length !== 6) return $('code').focus();
+    sessionStorage.name = who; connect(code, who);
+  };
+  num.onkeydown = e => { if (e.key === 'Enter') go(); };
+  show('Help somebody', note || 'Ask them to open this page and press "I need help". They will read you a number.', name, num, button('Connect', 'go', go), button('Back', '', start));
+}
+async function connect(code, who) {
+  const m = await mic(), v = document.createElement('video'); v.autoplay = v.playsInline = v.muted = true; v.id = 'picture';
+  peer = new Peer(); peer.on('error', trouble);
+  peer.on('open', () => {
+    line = peer.connect(ID + code, { metadata: { name: who } });
+    show('Waiting for them to let you in', 'They have to press Yes first.', button('Cancel', '', () => end('Cancelled', '')));
+    line.on('close', () => peer && end('The call has ended', '')); 
+    line.on('data', d => {
+      if (d?.bye) return end('The call has ended', 'They have hung up or didn\'t let you in.');
+      if (d?.yes || d?.dark) { talking(m ? 'You can talk now.' : 'You can listen, but your microphone is off.'); show('You\'re connected', 'As soon as they show you something, you\'ll see it here.'); }
+    });
+  });
+  peer.on('call', c => {
+    if (!line || c.peer !== line.peer) return c.close();  // only the person this helper dialled
+    calls.push(c); c.answer(c.metadata?.kind === 'voice' && m ? m : undefined);
+    c.on('stream', s => {
+      if (c.metadata?.kind === 'voice') { $('voice').srcObject = s; return; }
+      v.srcObject = s; main.className = 'wide'; main.replaceChildren(v); talking('You see their screen. You can look, not click: tell them where to press.');
+    });
+  });
+}
+start();
+</script>
+</html>
